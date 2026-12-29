@@ -30,6 +30,7 @@ import { Button } from "./ui/button";
 const menuItems = [
   { icon: LayoutDashboard, label: "Dashboard", path: "/dashboard" },
   { icon: FolderOpen, label: "Projects", path: "/projects" },
+  { icon: FileText, label: "Sent Quotes", path: "/quotes" },
   { icon: Zap, label: "AI Takeoff", path: "/ai-takeoff" },
   { icon: Wrench, label: "Materials Library", path: "/materials" },
   { icon: Clock, label: "Labour Rates", path: "/labour" },

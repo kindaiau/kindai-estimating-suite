@@ -1,8 +1,8 @@
-import { beforeAll, afterAll, beforeEach, describe, it, expect, vi } from 'vitest';
+import { beforeAll, afterAll, beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
 import mysql from 'mysql2/promise';
 import { drizzle } from 'drizzle-orm/mysql2';
 import { eq, sql } from 'drizzle-orm';
-import { estimates, lineItems, users, projects, estimateCorrections, takeoffJobs, planUploads, oauthStates, stripeEvents, emailChallenges, quoteTokens, checkoutAttempts } from '../drizzle/schema';
+import { estimates, lineItems, users, projects, estimateCorrections, takeoffJobs, planUploads, oauthStates, stripeEvents, emailChallenges, quoteTokens, quoteFollowups, companyProfiles, depositInvoices, checkoutAttempts } from '../drizzle/schema';
 import { editEstimate } from './estimateEdits';
 import { itemFields, priceLine, priceEstimate, savedPricingMatches } from './estimatePricing';
 import { beginTakeoff, completeTakeoff, failTakeoff } from './takeoffJobs';
@@ -93,7 +93,7 @@ integration('transaction and quota integration against disposable MariaDB', () =
   });
   afterAll(async () => { await pool.end(); });
   beforeEach(async () => {
-    for (const table of [checkoutAttempts, oauthStates, stripeEvents, emailChallenges, quoteTokens, takeoffJobs, planUploads, estimateCorrections, lineItems, estimates, projects, users]) await db.delete(table);
+    for (const table of [depositInvoices, quoteFollowups, companyProfiles, checkoutAttempts, oauthStates, stripeEvents, emailChallenges, quoteTokens, takeoffJobs, planUploads, estimateCorrections, lineItems, estimates, projects, users]) await db.delete(table);
     await db.insert(users).values([{ id: 1, openId: 'test:one', emailVerified: true, subscriptionTier: 'pro', subscriptionStatus: 'active' }, { id: 2, openId: 'test:two', emailVerified: true }]);
     await db.insert(projects).values([{ id: 1, userId: 1, name: 'Commercial plumbing', trade: 'plumbing' }, { id: 2, userId: 2, name: 'Other tenant', trade: 'plumbing' }]);
     await db.insert(estimates).values([{ id: 1, projectId: 1, userId: 1, trade: 'plumbing', title: 'Quote', margin: '20', aiTakeoffData: [{ quantity: 99 }] }, { id: 2, projectId: 2, userId: 2, trade: 'plumbing', title: 'Other' }]);
@@ -316,6 +316,166 @@ integration('transaction and quota integration against disposable MariaDB', () =
     expect(responses.filter(r => r.status === 'fulfilled')).toHaveLength(1);
     await expect(caller.sendQuote({ estimateId: 1, expectedVersion: saved.version, clientName: 'Client', origin: 'https://kindai.au' })).rejects.toMatchObject({ code: 'CONFLICT' });
     vi.unstubAllEnvs();
+  });
+  describe('accepted quote to deposit invoice', () => {
+    const terms = 'Payment terms: 10% deposit. Balance in 14 days.';
+    const approval = { percent: 10, dueDate: '2027-01-15', customerName: 'Sam Client', customerEmail: 'sam@example.test' };
+    let invoices: any[]; let contacts: any[]; let keys: string[];
+    let onPost: (create: () => any) => Response;
+    const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+    beforeEach(async () => {
+      vi.stubEnv('PUBLIC_APP_ORIGIN', 'https://kindai.au');
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      mailMock.mockClear(); mailMock.mockResolvedValue(true);
+      invoices = []; contacts = []; keys = [];
+      onPost = create => reply({ Invoices: [create()] });
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
+        const target = new URL(url); const where = target.searchParams.get('where') ?? '';
+        const body = init.body ? JSON.parse(String(init.body)) : null;
+        if (target.pathname.endsWith('/Contacts')) {
+          if (!body) return reply({ Contacts: contacts.filter(c => where === `Name="${c.Name}"`) });
+          const contact = { ...body.Contacts[0], ContactID: `contact-${contacts.length + 1}` }; contacts.push(contact);
+          return reply({ Contacts: [contact] });
+        }
+        if (!body) return reply({ Invoices: invoices.filter(i => where === `Reference="${i.Reference}"`) });
+        keys.push(new Headers(init.headers).get('Idempotency-Key')!);
+        return onPost(() => {
+          const invoice = { ...body.Invoices[0], InvoiceID: `inv-${invoices.length + 1}`, InvoiceNumber: `INV-${invoices.length + 1}` };
+          invoices.push(invoice); return invoice;
+        });
+      }));
+      await db.update(users).set({ email: 'tradie@example.test' }).where(eq(users.id, 1));
+      await db.update(estimates).set({ quoteTerms: terms, quoteNumber: 'KAI-1' }).where(eq(estimates.id, 1));
+      await db.insert(companyProfiles).values({ userId: 1, xeroAccessToken: 'mock', xeroRefreshToken: 'mock', xeroTenantId: 'tenant', xeroTokenExpiresAt: Date.now() + 3_600_000 } as any);
+    });
+    afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+    async function callers(userId = 1) {
+      const { quoteTokensRouter } = await import('./routers/quoteTokens');
+      const { depositsRouter } = await import('./routers/deposits');
+      const [user] = await db.select().from(users).where(eq(users.id, userId));
+      const ctx = { user, req: {}, res: {} } as any;
+      return { quotes: quoteTokensRouter.createCaller(ctx), deposits: depositsRouter.createCaller(ctx) };
+    }
+    async function issue(version = 1) {
+      const { quotes } = await callers();
+      const saved = await editEstimate(db, 1, 1, version, { kind: 'add', values: { ...item, quantity: 10, unitRate: 100, wasteFactor: 0 } });
+      const { token } = await quotes.sendQuote({ estimateId: 1, expectedVersion: saved.version, clientName: 'Sam Client', origin: 'https://kindai.au' });
+      const [row] = await db.select().from(quoteTokens).where(eq(quoteTokens.token, token));
+      return { token, id: row.id, version: saved.version };
+    }
+    async function accept(version = 1) {
+      const quote = await issue(version);
+      const result = await (await callers()).quotes.respond({ token: quote.token, action: 'accepted', clientSignature: 'Sam Client' });
+      return { ...quote, result };
+    }
+
+    it('acceptance updates the job, stops chasing the customer and emails the contractor', async () => {
+      const quote = await issue();
+      await db.insert(quoteFollowups).values([{ estimateId: 1, userId: 1, clientEmail: 'sam@example.test', dayOffset: 3 }, { estimateId: 2, userId: 2, clientEmail: 'x@example.test', dayOffset: 3 }]);
+      const result = await (await callers()).quotes.respond({ token: quote.token, action: 'accepted', clientSignature: 'Sam Client' });
+      expect(result).toEqual({ success: true, status: 'accepted', notified: true });
+      const [estimate] = await db.select().from(estimates).where(eq(estimates.id, 1));
+      expect(estimate).toMatchObject({ status: 'accepted', clientSignature: 'Sam Client' });
+      expect((await db.select().from(projects).where(eq(projects.id, 1)))[0].status).toBe('accepted');
+      expect((await db.select().from(quoteFollowups).orderBy(quoteFollowups.estimateId)).map(f => f.status)).toEqual(['cancelled', 'scheduled']);
+      expect(mailMock).toHaveBeenCalledTimes(1);
+      expect(mailMock.mock.calls[0][0]).toMatchObject({ to: 'tradie@example.test', subject: 'Sam Client accepted your quote' });
+      expect(fetch).not.toHaveBeenCalled();
+    });
+    it('a decline is recorded without changing the project, and a mail outage does not undo it', async () => {
+      const quote = await issue(); mailMock.mockRejectedValueOnce(new Error('offline'));
+      const result = await (await callers()).quotes.respond({ token: quote.token, action: 'declined' });
+      expect(result.notified).toBe(false);
+      expect((await db.select().from(estimates).where(eq(estimates.id, 1)))[0].status).toBe('declined');
+      expect((await db.select().from(projects).where(eq(projects.id, 1)))[0].status).toBe('draft');
+    });
+    it('never moves a completed project backwards', async () => {
+      await db.update(projects).set({ status: 'completed' }).where(eq(projects.id, 1));
+      await accept();
+      expect((await db.select().from(projects).where(eq(projects.id, 1)))[0].status).toBe('completed');
+    });
+    it('bills the accepted snapshot, not later edits, as one GST-inclusive Xero draft', async () => {
+      const quote = await accept(); const { deposits } = await callers();
+      await editEstimate(db, 1, 1, quote.version, { kind: 'add', values: { ...item, unitRate: 5000 } });
+      expect(await deposits.approve({ ...approval, quoteTokenId: quote.id })).toMatchObject({ invoiceNumber: 'INV-1' });
+      // $1,000 + 20% markup + GST = $1,320; 10% = $132.
+      expect(invoices[0]).toMatchObject({ Type: 'ACCREC', Status: 'DRAFT', LineAmountTypes: 'Inclusive', DueDate: '2027-01-15', Contact: { ContactID: 'contact-1' }, LineItems: [{ Quantity: 1, UnitAmount: '132.00', TaxType: 'OUTPUT' }] });
+      const [listed] = await deposits.listQuotes();
+      expect(listed).toMatchObject({ total: '1320.00', agreedPercent: 10, deposit: { status: 'sent', invoiceNumber: 'INV-1', request: { total: '132.00', gst: '12.00' } } });
+    });
+    it('double taps and repeat approvals create one invoice', async () => {
+      const quote = await accept(); const { deposits } = await callers();
+      await Promise.allSettled([1, 2, 3].map(() => deposits.approve({ ...approval, quoteTokenId: quote.id })));
+      await deposits.approve({ ...approval, quoteTokenId: quote.id });
+      expect(invoices).toHaveLength(1);
+    });
+    it('a lost reply after Xero saved the draft is recovered without a second invoice', async () => {
+      const quote = await accept(); const { deposits } = await callers();
+      onPost = create => { create(); throw new TypeError('connection reset'); };
+      await expect(deposits.approve({ ...approval, quoteTokenId: quote.id })).rejects.toThrow("couldn't confirm");
+      expect((await deposits.listQuotes())[0].deposit?.status).toBe('unconfirmed');
+      onPost = create => reply({ Invoices: [create()] });
+      // A changed amount is ignored while the first attempt is unconfirmed.
+      expect(await deposits.approve({ ...approval, percent: 5, quoteTokenId: quote.id })).toMatchObject({ invoiceNumber: 'INV-1' });
+      expect(invoices).toHaveLength(1); expect(keys).toHaveLength(1);
+    });
+    it('an unsaved unconfirmed draft is retried with the same key and amount', async () => {
+      const quote = await accept(); const { deposits } = await callers();
+      onPost = () => reply({}, 503);
+      await expect(deposits.approve({ ...approval, quoteTokenId: quote.id })).rejects.toThrow("couldn't confirm");
+      onPost = create => reply({ Invoices: [create()] });
+      await deposits.approve({ ...approval, percent: 5, quoteTokenId: quote.id });
+      expect(invoices).toHaveLength(1); expect(invoices[0].LineItems[0].UnitAmount).toBe('132.00');
+      expect(keys[0]).toBe(keys[1]);
+    });
+    it('a refused draft can be corrected and uses a new key', async () => {
+      const quote = await accept(); const { deposits } = await callers();
+      onPost = () => reply({}, 400);
+      await expect(deposits.approve({ ...approval, quoteTokenId: quote.id })).rejects.toThrow('did not create');
+      onPost = create => reply({ Invoices: [create()] });
+      await deposits.approve({ ...approval, percent: 5, quoteTokenId: quote.id });
+      expect(invoices[0].LineItems[0].UnitAmount).toBe('66.00'); expect(keys[0]).not.toBe(keys[1]);
+    });
+    it('recovers an attempt abandoned by a crash, but not one still running', async () => {
+      const quote = await accept(); const { deposits } = await callers();
+      onPost = () => reply({}, 503);
+      await expect(deposits.approve({ ...approval, quoteTokenId: quote.id })).rejects.toThrow();
+      onPost = create => reply({ Invoices: [create()] });
+      await db.update(depositInvoices).set({ status: 'sending', attemptedAt: new Date() });
+      await expect(deposits.approve({ ...approval, quoteTokenId: quote.id })).rejects.toMatchObject({ code: 'CONFLICT' });
+      await db.update(depositInvoices).set({ attemptedAt: new Date(Date.now() - 180_000) });
+      await deposits.approve({ ...approval, quoteTokenId: quote.id });
+      expect(invoices).toHaveLength(1);
+    });
+    it('blocks a second deposit when a revised quote is accepted', async () => {
+      const first = await accept(); const { deposits } = await callers();
+      await deposits.approve({ ...approval, quoteTokenId: first.id });
+      const second = await accept(first.version);
+      await expect(deposits.approve({ ...approval, quoteTokenId: second.id })).rejects.toMatchObject({ code: 'CONFLICT' });
+      expect(invoices).toHaveLength(1);
+    });
+    it('refuses more than agreed, unaccepted quotes, other accounts and a disconnected Xero', async () => {
+      const pending = await issue(); const { deposits } = await callers();
+      await expect(deposits.approve({ ...approval, quoteTokenId: pending.id })).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
+      const quote = await accept(pending.version);
+      await expect(deposits.approve({ ...approval, percent: 10.01, quoteTokenId: quote.id })).rejects.toThrow('10% deposit');
+      const other = await callers(2);
+      await expect(other.deposits.approve({ ...approval, quoteTokenId: quote.id })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      expect(await other.deposits.listQuotes()).toEqual([]);
+      await db.delete(companyProfiles);
+      await expect(deposits.approve({ ...approval, quoteTokenId: quote.id })).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
+      expect(invoices).toHaveLength(0); expect(await db.select().from(depositInvoices)).toHaveLength(0);
+    });
+    it('will not bill a different Xero customer who shares the name', async () => {
+      const quote = await accept(); const { deposits } = await callers();
+      contacts.push({ Name: 'Sam Client', EmailAddress: 'other@example.test', ContactID: 'someone-else' });
+      await expect(deposits.approve({ ...approval, quoteTokenId: quote.id })).rejects.toThrow('different email');
+      expect(invoices).toHaveLength(0);
+      await deposits.approve({ ...approval, customerName: 'Sam Client (Glenelg)', quoteTokenId: quote.id });
+      expect(invoices).toHaveLength(1);
+    });
   });
   it('Stripe duplicates and delayed failures use latest provider state and preserve unrelated subscriptions', async () => {
     const { reconcileSubscription } = await import('./stripe/reconcile');

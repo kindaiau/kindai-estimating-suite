@@ -3,7 +3,7 @@ import { getLoginUrl } from "@/const";
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import {
-  BarChart3, BookOpen, Camera, ChevronRight, CreditCard, FolderOpen,
+  BarChart3, BookOpen, FileCheck, Camera, ChevronRight, CreditCard, FolderOpen,
   LogOut, Menu, Settings, Sparkles, Users, X, Palette, KanbanSquare,
   Workflow, LineChart, ClipboardList,
 } from "lucide-react";
@@ -27,6 +27,7 @@ const NAV_ITEMS = [
   { href: "/analytics", label: "Analytics", icon: LineChart },
   { href: "/project-dashboard", label: "Delivery", icon: FolderOpen },
   { href: "/projects",   label: "Projects",           icon: FolderOpen },
+  { href: "/quotes",     label: "Sent Quotes",        icon: FileCheck },
   { href: "/materials",  label: "Materials Library",  icon: BookOpen },
   { href: "/labour",     label: "Labour Rates",       icon: Users },
   { href: "/trade-profiles", label: "Trade Profiles",    icon: Palette },

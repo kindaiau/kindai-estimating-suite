@@ -1110,3 +1110,29 @@ export const checkoutAttempts = mysqlTable('checkout_attempts', {
   sessionId: varchar('sessionId', { length: 255 }),
   createdAt: timestamp('createdAt').defaultNow().notNull(),
 });
+
+// ─── Deposit invoices ─────────────────────────────────────────────────────────
+// One per accepted quote. `request` is frozen while an attempt is unconfirmed so
+// a retry can never bill a different amount from the one Xero may already hold.
+export type DepositRequest = {
+  percent: number;
+  total: string;
+  gst: string;
+  dueDate: string;
+  customerName: string;
+  customerEmail: string | null;
+  reference: string;
+  description: string;
+};
+export const depositInvoices = mysqlTable("deposit_invoices", {
+  quoteTokenId: int("quoteTokenId").primaryKey(),
+  estimateId: int("estimateId").notNull(),
+  userId: int("userId").notNull(),
+  status: mysqlEnum("status", ["sending", "unconfirmed", "failed", "sent"]).notNull(),
+  idempotencyKey: varchar("idempotencyKey", { length: 128 }).notNull(),
+  request: json("request").$type<DepositRequest>().notNull(),
+  xeroInvoiceId: varchar("xeroInvoiceId", { length: 64 }),
+  xeroInvoiceNumber: varchar("xeroInvoiceNumber", { length: 255 }),
+  attemptedAt: timestamp("attemptedAt").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, table => [index("deposit_invoices_estimate_idx").on(table.estimateId)]);

@@ -56,7 +56,7 @@ async function refreshXeroToken(db: any, profileId: number, refreshToken: string
   return data.access_token;
 }
 
-async function getValidXeroToken(db: any, userId: number): Promise<{ token: string; tenantId: string; profileId: number }> {
+export async function getValidXeroToken(db: any, userId: number): Promise<{ token: string; tenantId: string; profileId: number }> {
   const [profile] = await db.select().from(companyProfiles)
     .where(eq(companyProfiles.userId, userId))
     .limit(1);
@@ -76,7 +76,11 @@ async function getValidXeroToken(db: any, userId: number): Promise<{ token: stri
   return { token: profile.xeroAccessToken!, tenantId: profile.xeroTenantId, profileId: profile.id };
 }
 
-async function xeroRequest(token: string, tenantId: string, path: string, options?: RequestInit) {
+export class XeroApiError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+
+export async function xeroRequest(token: string, tenantId: string, path: string, options?: RequestInit) {
   const url = `${XERO_API_BASE}${path}`;
   const response = await fetch(url, {
     ...options,
@@ -92,7 +96,7 @@ async function xeroRequest(token: string, tenantId: string, path: string, option
   if (!response.ok) {
     const err = await response.text();
     console.error(`[Xero] API error ${response.status}:`, err);
-    throw new Error(`Xero API error: ${response.status} - ${err.slice(0, 200)}`);
+    throw new XeroApiError(`Xero API error: ${response.status} - ${err.slice(0, 200)}`, response.status);
   }
 
   return response.json();
