@@ -22,6 +22,7 @@ import TradeProfile from "./pages/TradeProfile";
 import DemoMode from "./pages/DemoMode";
 import SupplierManager from "./pages/SupplierManager";
 import QuoteFollowups from "./pages/QuoteFollowups";
+import SentQuotes from "./pages/SentQuotes";
 import VariationsRegister from "./pages/VariationsRegister";
 // BetaLanding removed — product is live
 import PrivacyPolicy from "./pages/PrivacyPolicy";
@@ -85,6 +86,7 @@ function Router() {
         <Route path="/login" component={Login} />
         <Route path="/beta-expired" component={BetaExpired} />
         <Route path="/suppliers" component={protectedPage(SupplierManager)} />
+        <Route path="/quotes" component={protectedPage(SentQuotes)} />
         <Route path="/followups" component={protectedPage(QuoteFollowups)} />
         <Route path="/projects/:projectId/variations" component={protectedPage(VariationsRegister)} />
         <Route path="/quote/accept/:token" component={QuoteAcceptance} />

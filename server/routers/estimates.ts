@@ -9,6 +9,7 @@ import { getDb } from "../db";
 import { estimates, lineItems, users, estimateCorrections, tradeProfiles } from "../../drizzle/schema";
 import { eq, and, desc, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
+import { DEFAULT_QUOTE_TERMS } from "../../shared/deposit";
 import { GST_RATE } from "../../shared/trades";
 import { generateQuotePdf } from "../pdfGenerator";
 import { storagePut } from "../storage";
@@ -110,7 +111,7 @@ export const estimatesRouter = router({
       userId: ctx.user.id,
       quoteNumber,
       acceptanceToken,
-      quoteTerms: "Payment terms: 50% deposit required before commencement. Balance due within 14 days of completion. This quote is valid for 30 days from the date of issue.",
+      quoteTerms: DEFAULT_QUOTE_TERMS,
       margin: input.margin?.toString() as any,
       complianceState: input.complianceState,
       notes: input.notes,

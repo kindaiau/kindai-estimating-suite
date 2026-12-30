@@ -17,6 +17,7 @@ import { emailFollowupRouter } from "./routers/emailFollowup";
 import { suppliersRouter } from "./routers/suppliers";
 import { helpAssistantRouter } from "./routers/helpAssistant";
 import { quoteTokensRouter } from "./routers/quoteTokens";
+import { depositsRouter } from "./routers/deposits";
 import { teamRouter } from "./routers/team";
 import { variationsRouter } from "./routers/variations";
 import { betaRouter } from "./routers/beta";
@@ -58,6 +59,7 @@ export const appRouter = router({
   suppliers: suppliersRouter,
   helpAssistant: helpAssistantRouter,
   quoteTokens: quoteTokensRouter,
+  deposits: depositsRouter,
   team: teamRouter,
   variations: variationsRouter,
   beta: betaRouter,

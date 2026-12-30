@@ -33,6 +33,7 @@ export default function QuoteAcceptance() {
   const [signature, setSignature] = useState("");
   const [notes, setNotes] = useState("");
   const [responded, setResponded] = useState<"accepted" | "declined" | null>(null);
+  const [notified, setNotified] = useState(false);
   const [declineDialogOpen, setDeclineDialogOpen] = useState(false);
   const viewTrackedRef = useRef(false);
 
@@ -69,6 +70,7 @@ export default function QuoteAcceptance() {
   const respondMutation = trpc.quoteTokens.respond.useMutation({
     onSuccess: (result) => {
       setResponded(result.status);
+      setNotified(result.notified);
       trackEvent("quote_response_submitted", {
         ...quoteAnalyticsProps(),
         action: result.status,
@@ -76,9 +78,9 @@ export default function QuoteAcceptance() {
         hasNotes: Boolean(notes.trim()),
       });
       if (result.status === "accepted") {
-        toast.success("Quote accepted! The contractor will be in touch shortly.");
+        toast.success("Quote accepted.");
       } else {
-        toast.info("Quote declined. Your response has been saved for the contractor.");
+        toast.info("Quote declined.");
       }
     },
     onError: (err) => {
@@ -140,6 +142,10 @@ export default function QuoteAcceptance() {
   // Already responded
   if (responded || qt.status === "accepted" || qt.status === "declined") {
     const status = responded || qt.status;
+    const contractor = sender?.companyName || sender?.name || "the contractor";
+    const responseNote = notified
+      ? `We've emailed ${contractor} to let them know.`
+      : `${contractor.charAt(0).toUpperCase()}${contractor.slice(1)} can see your response in Kindai. If it's urgent, give them a call too.`;
     return (
       <div className="min-h-screen bg-zinc-50 flex items-center justify-center p-4">
         <div className="bg-white rounded-2xl shadow-lg p-8 max-w-md w-full text-center">
@@ -148,15 +154,11 @@ export default function QuoteAcceptance() {
               <CheckCircle2 className="w-16 h-16 text-green-500 mx-auto mb-4" />
               <h1 className="text-2xl font-bold text-zinc-900 mb-2">Quote Accepted!</h1>
               <p className="text-zinc-600 mb-4">
-                You've accepted this quote. {sender?.name || "The contractor"} will be in touch shortly to confirm the start date and next steps.
+                Your acceptance is saved. Next, {contractor} will confirm the start date and any deposit.
               </p>
               <div className="bg-green-50 rounded-xl p-4 text-left">
-                <p className="text-sm text-green-700 font-medium">What happens next:</p>
-                <ul className="text-sm text-green-600 mt-2 space-y-1">
-                  <li>✓ The contractor has been notified</li>
-                  <li>✓ A confirmation email will be sent to you</li>
-                  <li>✓ You'll receive a formal contract shortly</li>
-                </ul>
+                <p className="text-sm text-green-900 font-medium">What happens next:</p>
+                <p className="text-sm text-green-900 mt-2">{responseNote}</p>
               </div>
             </>
           ) : (
@@ -164,7 +166,7 @@ export default function QuoteAcceptance() {
               <XCircle className="w-16 h-16 text-zinc-400 mx-auto mb-4" />
               <h1 className="text-2xl font-bold text-zinc-900 mb-2">Quote Declined</h1>
               <p className="text-zinc-600">
-                You've declined this quote. {sender?.name || "The contractor"} has been notified.
+                You've declined this quote. {responseNote}
               </p>
             </>
           )}
@@ -435,7 +437,7 @@ export default function QuoteAcceptance() {
                 <AlertDialogHeader>
                   <AlertDialogTitle>Decline this quote?</AlertDialogTitle>
                   <AlertDialogDescription>
-                    This will notify the contractor that you've declined. This action cannot be undone.
+                    The contractor will see that you've declined. You can't undo this.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>

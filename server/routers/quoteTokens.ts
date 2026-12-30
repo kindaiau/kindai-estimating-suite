@@ -4,8 +4,9 @@ import { appOrigin } from "../xeroState";
 import { z } from "zod";
 import { protectedProcedure, publicProcedure, router } from "../_core/trpc";
 import { getDb } from "../db";
-import { quoteTokens, estimates, lineItems, users } from "../../drizzle/schema";
-import { eq, and, sql, desc } from "drizzle-orm";
+import { quoteTokens, estimates, lineItems, users, projects, quoteFollowups } from "../../drizzle/schema";
+import { notifyQuoteResponse } from "../quoteResponseEmail";
+import { eq, and, sql, desc, inArray } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import crypto from "crypto";
 import { buildQuoteAssuranceReport, deriveAssuranceEstimate } from "../assurance";
@@ -188,7 +189,11 @@ export const quoteTokensRouter = router({
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
 
-    return db.transaction(async db => {
+    const response = await db.transaction(async db => {
+    // Lock the estimate before the quote, in the same order as sendQuote.
+    const [found] = await db.select({ estimateId: quoteTokens.estimateId }).from(quoteTokens).where(eq(quoteTokens.token, input.token));
+    if (!found) throw new TRPCError({ code: "NOT_FOUND", message: "Quote not found" });
+    const [estimate] = await db.select().from(estimates).where(eq(estimates.id, found.estimateId)).for("update");
     const [qt] = await db
       .select()
       .from(quoteTokens)
@@ -218,7 +223,33 @@ export const quoteTokensRouter = router({
       })
       .where(eq(quoteTokens.id, qt.id));
 
-    return { success: true, status: input.action };
+    if (estimate) {
+      await db.update(estimates).set({
+        status: input.action,
+        ...(input.action === "accepted" ? { clientSignature: input.clientSignature, clientSignedAt: new Date() } : {}),
+      }).where(eq(estimates.id, estimate.id));
+      // Never move a job backwards. A decline leaves the project alone because
+      // it can hold other live quotes.
+      if (input.action === "accepted") {
+        await db.update(projects).set({ status: "accepted" })
+          .where(and(eq(projects.id, estimate.projectId), eq(projects.userId, estimate.userId), inArray(projects.status, ["draft", "quoted", "declined"])));
+      }
+    }
+    // Do not keep chasing a customer who has already answered.
+    await db.update(quoteFollowups).set({ status: "cancelled" })
+      .where(and(eq(quoteFollowups.estimateId, qt.estimateId), eq(quoteFollowups.userId, qt.userId), eq(quoteFollowups.status, "scheduled")));
+
+    const [owner] = await db.select({ email: users.email }).from(users).where(eq(users.id, qt.userId));
+    const snapshot = typeof qt.snapshot === "string" ? JSON.parse(qt.snapshot) as NonNullable<typeof qt.snapshot> : qt.snapshot;
+    return {
+      to: owner?.email,
+      action: input.action,
+      customer: input.clientSignature || qt.clientName || "Your customer",
+      notes: input.clientNotes,
+      snapshot,
+    };
     });
+    const notified = await notifyQuoteResponse(response);
+    return { success: true, status: input.action, notified };
   }),
 });

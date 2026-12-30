@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 import { toast } from "sonner";
+import QuoteTermsCard from "@/components/QuoteTermsCard";
 import {
   AlertTriangle, ArrowLeft, Bot, CheckCircle2, DollarSign, ExternalLink,
   FileText, Loader2, Plus, Shield, Sparkles, Trash2, Download, Send, Copy,
@@ -867,12 +868,11 @@ export default function EstimateBuilder() {
                   </div>
                 )}
 
-                {estimate.quoteTerms && (
-                  <div className="bg-gray-50 rounded-2xl p-4">
-                    <div className="text-xs font-bold text-foreground mb-1.5">Terms & Conditions</div>
-                    <p className="text-xs text-muted-foreground leading-relaxed">{estimate.quoteTerms}</p>
-                  </div>
-                )}
+                <QuoteTermsCard
+                  terms={estimate.quoteTerms ?? ""}
+                  saving={updateStatus.isPending}
+                  onSave={quoteTerms => updateStatus.mutateAsync({ id: estimateId, expectedVersion: estimate.version, quoteTerms })}
+                />
 
                 <div className="flex gap-2 pt-2">
                   <Button
