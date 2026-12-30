@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { agreedDepositPercent, depositAmounts } from '../shared/deposit';
+import { agreedDepositPercent, DEFAULT_QUOTE_TERMS, depositAmounts } from '../shared/deposit';
 
 const mail = vi.hoisted(() => vi.fn(async (_: any) => true));
 vi.mock('./resendEmail', () => ({ sendResendEmail: mail }));
@@ -15,6 +15,8 @@ describe('agreed deposit', () => {
     ['10% deposit for stage 1 and 20% deposit for stage 2', null],
     ['0% deposit', null], ['150% deposit', null], ['', null], [undefined, null],
   ])('%s -> %s', (terms, expected) => expect(agreedDepositPercent(terms)).toBe(expected));
+
+  it('starts new estimates at a 5% deposit', () => expect(agreedDepositPercent(DEFAULT_QUOTE_TERMS)).toBe(5));
 
   it('rounds to the cent and takes GST out of the inclusive amount', () => {
     expect(depositAmounts('14.60', 50)).toEqual({ total: '7.30', gst: '0.66' });

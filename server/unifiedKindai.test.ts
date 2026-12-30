@@ -351,6 +351,16 @@ integration('transaction and quota integration against disposable MariaDB', () =
     });
     afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
+    it('creates new estimates with the 5% deposit terms', async () => {
+      const { estimatesRouter } = await import('./routers/estimates');
+      const [user] = await db.select().from(users).where(eq(users.id, 1));
+      await estimatesRouter.createCaller({ user, req: { headers: {}, socket: {} }, res: {} } as any)
+        .create({ projectId: 1, trade: 'plumbing', title: 'Default terms check' });
+      const [created] = await db.select().from(estimates).where(eq(estimates.title, 'Default terms check'));
+      expect(created.quoteTerms).toContain('5% deposit');
+      expect(created.quoteTerms).not.toContain('50%');
+    });
+
     async function callers(userId = 1) {
       const { quoteTokensRouter } = await import('./routers/quoteTokens');
       const { depositsRouter } = await import('./routers/deposits');

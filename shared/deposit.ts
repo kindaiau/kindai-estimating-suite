@@ -1,6 +1,10 @@
 import Decimal from "decimal.js";
 
 const D = Decimal.clone({ precision: 40, rounding: Decimal.ROUND_HALF_UP });
+// 5% is a cautious starting point because home building deposits are often capped by state law.
+export const DEFAULT_QUOTE_TERMS =
+  "Payment terms: 5% deposit required before commencement. Balance due within 14 days of completion. This quote is valid for 30 days from the date of issue.";
+
 const PERCENT = String.raw`(?<![\d.])(\d{1,3}(?:\.\d{1,2})?)\s*%`;
 
 /**
